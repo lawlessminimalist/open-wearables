@@ -27,6 +27,7 @@ from app.services.providers.garmin_connect.client import (
     GarminConnectRateLimitError,
 )
 from app.services.providers.garmin_connect.data_247 import GarminConnect247Data
+from app.utils.connect_token import create_connect_token
 from tests.factories import ApiKeyFactory, DataSourceFactory, EventRecordFactory, UserFactory
 from tests.utils import api_key_headers
 
@@ -203,25 +204,47 @@ class TestCredentials:
 
 
 class TestLinkRoute:
-    def test_public_route_validates_and_stores_the_key(
+    def test_route_validates_and_stores_the_key(
         self, client: TestClient, db: Session, garmin: _Garmin, master_key: None
     ) -> None:
         user = UserFactory()
         url = f"/api/v1/users/{user.id}/connections/garmin_connect/api-key"
+        token, _ = create_connect_token(user.id)
+        headers = {"X-Open-Wearables-Connect-Token": token}
 
         garmin.token_status = 401
-        assert client.post(url, json={"api_key": "wrong-key"}).status_code == 400
+        assert client.post(url, json={"api_key": "wrong-key"}, headers=headers).status_code == 400
 
         garmin.token_status = 200
-        response = client.post(url, json={"api_key": "good-key-123"})
+        response = client.post(url, json={"api_key": "good-key-123"}, headers=headers)
         assert response.status_code == 200, response.text
         assert response.json()["provider"] == "garmin_connect"
         assert "good-key" not in response.text
         row = db.query(UserConnection).filter_by(user_id=user.id, provider="garmin_connect").one()
         assert credentials.decrypt(row.refresh_token) == "good-key-123"
 
-        missing = client.post(f"/api/v1/users/{uuid4()}/connections/garmin_connect/api-key", json={"api_key": "x" * 10})
+        missing = client.post(
+            f"/api/v1/users/{uuid4()}/connections/garmin_connect/api-key",
+            json={"api_key": "x" * 10},
+            headers=api_key_headers(ApiKeyFactory().plain_key),
+        )
         assert missing.status_code == 404
+
+    def test_route_requires_the_pairing_token_of_that_user(
+        self, client: TestClient, db: Session, garmin: _Garmin, master_key: None
+    ) -> None:
+        """Same gate as upstream's OAuth authorize: knowing a user id is not enough to link a key."""
+        user = UserFactory()
+        url = f"/api/v1/users/{user.id}/connections/garmin_connect/api-key"
+        garmin.token_status = 200
+
+        assert client.post(url, json={"api_key": "good-key-123"}).status_code == 401
+        bad = {"X-Open-Wearables-Connect-Token": "not-a-token"}
+        assert client.post(url, json={"api_key": "good-key-123"}, headers=bad).status_code == 401
+        other, _ = create_connect_token(UserFactory().id)
+        mismatched = {"X-Open-Wearables-Connect-Token": other}
+        assert client.post(url, json={"api_key": "good-key-123"}, headers=mismatched).status_code == 403
+        assert db.query(UserConnection).filter_by(user_id=user.id, provider="garmin_connect").count() == 0
 
     def test_admin_credential_route_points_garmin_at_the_key_route(self, client: TestClient, db: Session) -> None:
         user = UserFactory()

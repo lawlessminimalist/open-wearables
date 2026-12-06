@@ -13,7 +13,7 @@ from app.services import ApiKeyDep, user_connection_service
 from app.services.provider_settings_service import provider_settings_service
 from app.services.providers.base_strategy import BaseProviderStrategy
 from app.services.providers.factory import ProviderFactory
-from app.utils.auth import CombinedAuthDep
+from app.utils.auth import CombinedAuthDep, ConnectAuthDep
 
 router = APIRouter()
 factory = ProviderFactory()
@@ -114,14 +114,19 @@ class GarminApiKeyIn(BaseModel):
     response_model=UserConnectionWithCapabilities,
     tags=["System: OAuth"],
 )
-def link_garmin_personal_api_key(user_id: UUID, body: GarminApiKeyIn, db: DbSession):
+def link_garmin_personal_api_key(user_id: UUID, body: GarminApiKeyIn, db: DbSession, auth: ConnectAuthDep):
     """Link a user's Garmin account with their own Garmin Personal API key (fork).
 
-    Public, like `GET /oauth/{provider}/authorize`: the pairing link is the credential, and
-    this is what its Garmin key field posts. The key is exchanged with Garmin before
-    anything is stored, so a wrong or revoked key is rejected, and it is kept encrypted
-    with MASTER_KEY (see garmin_connect/credentials.py).
+    Authenticated like `GET /oauth/{provider}/authorize`: an API key, a developer token, or
+    a token scoped to `user_id` (an SDK user token, or the connect token a pairing link
+    carries, sent as `X-Open-Wearables-Connect-Token`). This is what the pairing page's
+    Garmin key field posts. The key is exchanged with Garmin before anything is stored, so
+    a wrong or revoked key is rejected, and it is kept encrypted with MASTER_KEY (see
+    garmin_connect/credentials.py).
     """
+    if auth.auth_type in ("sdk_token", "connect_token") and auth.user_id != user_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Token does not match user_id")
+
     from app.services.providers.garmin_connect.client import (  # noqa: PLC0415
         GarminConnectClientError,
         GarminConnectRateLimitError,

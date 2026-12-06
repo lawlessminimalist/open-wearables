@@ -9,15 +9,18 @@ Tests cover:
 """
 
 from datetime import datetime
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, create_autospec, patch
 from uuid import uuid4
 
 import pytest
+from celery.result import AsyncResult
+from pytest_mock import MockerFixture
 
 from app.services.providers.apple.strategy import AppleStrategy
 from app.services.providers.base_strategy import HistoricalSyncResult
 from app.services.providers.garmin.strategy import GarminStrategy
 from app.services.providers.oura.strategy import OuraStrategy
+from app.services.providers.polar.strategy import PolarStrategy
 from app.services.providers.whoop.strategy import WhoopStrategy
 from app.utils.exceptions import UnsupportedProviderError
 
@@ -191,14 +194,26 @@ class TestPullBasedHistoricalSync:
         assert len(mock_chain.call_args[0]) == 3, "all chunks belong to one chain"
         mock_celery.send_task.assert_not_called()
 
+    @patch("app.services.providers.base_strategy.chain")
+    @patch("app.services.providers.base_strategy.celery_app")
+    def test_caps_days_at_max_historical_days(self, mock_celery: MagicMock, mock_chain: MagicMock) -> None:
+        mock_chain.return_value.apply_async.return_value = MagicMock(id="task-123")
+
+        result = PolarStrategy().start_historical_sync(uuid4(), days=730)
+
+        assert result.days == 365
+        start = datetime.fromisoformat(result.start_date)
+        end = datetime.fromisoformat(result.end_date)
+        assert (end - start).days == 365
+
 
 class TestGarminHistoricalSync:
     """Tests for Garmin's overridden start_historical_sync."""
 
-    @patch("app.services.providers.garmin.strategy.start_garmin_full_backfill")
-    def test_dispatches_backfill_task(self, mock_backfill: MagicMock) -> None:
+    def test_dispatches_backfill_task(self, mocker: MockerFixture) -> None:
         """Garmin should dispatch start_garmin_full_backfill, not sync_vendor_data."""
-        mock_backfill.delay.return_value = MagicMock(id="task-garmin-789")
+        mock_backfill = mocker.patch("app.services.providers.garmin.strategy.start_garmin_full_backfill", autospec=True)
+        mock_backfill.delay.return_value = create_autospec(AsyncResult, instance=True, id="task-garmin-789")
         user_id = uuid4()
 
         result = GarminStrategy().start_historical_sync(user_id, days=90)
@@ -206,20 +221,21 @@ class TestGarminHistoricalSync:
         assert isinstance(result, HistoricalSyncResult)
         assert result.task_id == "task-garmin-789"
         assert result.method == "webhook_backfill"
-        assert result.days is None  # Garmin ignores days param
-        assert result.start_date is None
-        assert result.end_date is None
+        assert result.days == 30
+        start = datetime.fromisoformat(result.start_date)
+        end = datetime.fromisoformat(result.end_date)
+        assert (end - start).days == 30
         mock_backfill.delay.assert_called_once_with(str(user_id))
 
-    @patch("app.services.providers.garmin.strategy.start_garmin_full_backfill")
-    def test_ignores_days_parameter(self, mock_backfill: MagicMock) -> None:
+    def test_ignores_days_parameter(self, mocker: MockerFixture) -> None:
         """Garmin always uses its own 30-day limit regardless of days param."""
-        mock_backfill.delay.return_value = MagicMock(id="task-123")
+        mock_backfill = mocker.patch("app.services.providers.garmin.strategy.start_garmin_full_backfill", autospec=True)
+        mock_backfill.delay.return_value = create_autospec(AsyncResult, instance=True, id="task-123")
         user_id = uuid4()
 
         result = GarminStrategy().start_historical_sync(user_id, days=365)
 
-        assert result.days is None
+        assert result.days == 30
         mock_backfill.delay.assert_called_once_with(str(user_id))
 
 

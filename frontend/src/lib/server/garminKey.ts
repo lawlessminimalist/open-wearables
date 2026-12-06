@@ -12,8 +12,13 @@ export const fetchKeyProviders = async (): Promise<Provider[]> =>
 		(provider) => provider.is_enabled && provider.provider === GARMIN_KEY_PROVIDER
 	);
 
-/** Public, like OAuth authorize: the backend checks the key with Garmin before storing it. */
-export const linkGarminKey = (userId: string, apiKey: string) =>
-	apiPublicPost<unknown>(`/api/v1/users/${userId}/connections/garmin_connect/api-key`, {
-		api_key: apiKey
-	});
+/**
+ * Authorized like OAuth authorize, by the pairing link's connect token: there is no session.
+ * The backend checks the key with Garmin before storing it.
+ */
+export const linkGarminKey = (userId: string, apiKey: string, connectToken: string) =>
+	apiPublicPost<unknown>(
+		`/api/v1/users/${userId}/connections/garmin_connect/api-key`,
+		{ api_key: apiKey },
+		{ 'X-Open-Wearables-Connect-Token': connectToken }
+	);

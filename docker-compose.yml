@@ -100,6 +100,8 @@ services:
         - action: sync+restart
           path: ./ow-patches
           target: /root_project/ow-patches
+    # worker.sh exits when the core schema isn't ready in time or a worker stops
+    restart: on-failure
 
   celery-beat:
     container_name: celery-beat__open-wearables
