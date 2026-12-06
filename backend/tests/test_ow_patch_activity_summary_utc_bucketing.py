@@ -6,7 +6,7 @@ series_aggregate rollup in the 2026-10-31 reconcile and are not patched.
 """
 
 from datetime import datetime, timedelta, timezone
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 from sqlalchemy.orm import Session
@@ -32,7 +32,6 @@ def _sample(
     zone_offset: str | None = None,
 ) -> TimeSeriesSampleCreate:
     return TimeSeriesSampleCreate(
-        id=uuid4(),
         user_id=user_id,
         source="garmin_connect",
         device_model="fenix",

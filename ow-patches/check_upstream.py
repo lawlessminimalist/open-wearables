@@ -399,8 +399,19 @@ def _module_names(source: str) -> set[str] | None:
     stack = list(ast.parse(source).body)
     while stack:
         node = stack.pop()
+        if isinstance(node, ast.If) and "TYPE_CHECKING" in ast.dump(node.test):
+            stack.extend(node.orelse)  # bound for the type checker only, not at import
+            continue
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names.add(node.name)
+        elif type(node).__name__ == "TypeAlias":  # `type X = ...`, Python 3.12+
+            names.add(node.name.id)
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith)):
+            bound = [node.target] if hasattr(node, "target") else [i.optional_vars for i in getattr(node, "items", [])]
+            for target in filter(None, bound):
+                names.update(n.id for n in ast.walk(target) if isinstance(n, ast.Name))
+            stack.extend(node.body)
+            stack.extend(getattr(node, "orelse", []))
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             for alias in node.names:
                 if alias.name == "*":
@@ -410,7 +421,7 @@ def _module_names(source: str) -> set[str] | None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
                 names.update(n.id for n in ast.walk(target) if isinstance(n, ast.Name))
-        elif isinstance(node, (ast.If, ast.Try, ast.With)):
+        elif isinstance(node, (ast.If, ast.Try)):
             for part in ("body", "orelse", "finalbody"):
                 stack.extend(getattr(node, part, []))
             for handler in getattr(node, "handlers", []):
@@ -425,15 +436,31 @@ def broken_imports(patch: Patch, ref: str) -> list[str]:
     re-raises, so one renamed helper takes the whole backend down. The method hash cannot
     see that: the replaced method is unchanged while the helper it imports is gone. This
     happened on 2026-10-31 (DataPointSeries) and 2026-12-06 (log_structured,
-    source_priority_order). Imports inside functions or under TYPE_CHECKING are not read.
+    source_priority_order). install() runs at the same moment, so its imports are read
+    too; those in other functions or under TYPE_CHECKING are not. A module this Python
+    cannot parse is reported as such, since upstream may use newer syntax than the
+    interpreter running the check.
     """
     lp = (patch.raw.get("local_patch_file") or "").strip()
     path = REPO_ROOT / lp
     if not lp or not path.is_file():
         return []
     broken: list[str] = []
-    for node in ast.parse(path.read_text()).body:
-        if not (isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").startswith("app")):
+    body = ast.parse(path.read_text()).body
+    load_time = list(body)
+    for node in body:
+        if isinstance(node, ast.FunctionDef) and node.name == "install":
+            load_time.extend(ast.walk(node))
+    for node in load_time:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] != "app":
+                    continue
+                base = "backend/" + alias.name.replace(".", "/")
+                if not (_exists_at(ref, f"{base}.py") or _exists_at(ref, f"{base}/__init__.py")):
+                    broken.append(f"{alias.name} (module gone)")
+            continue
+        if not (isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").split(".")[0] == "app"):
             continue
         base = "backend/" + node.module.replace(".", "/")
         package = source_at_ref(REPO_ROOT, ref, f"{base}/__init__.py")
@@ -441,7 +468,12 @@ def broken_imports(patch: Patch, ref: str) -> list[str]:
         if source is None:
             broken.append(f"{node.module} (module gone)")
             continue
-        names = _module_names(source)
+        try:
+            names = _module_names(source)
+        except SyntaxError as exc:
+            minor = f"{sys.version_info.major}.{sys.version_info.minor}"
+            broken.append(f"{node.module} (not checked: Python {minor} cannot parse it, line {exc.lineno})")
+            continue
         if names is None:
             continue
         for alias in node.names:

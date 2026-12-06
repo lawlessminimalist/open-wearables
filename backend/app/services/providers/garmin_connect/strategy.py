@@ -57,4 +57,7 @@ class GarminConnectStrategy(BaseProviderStrategy):
 
     @property
     def capabilities(self) -> ProviderCapabilities:
-        return ProviderCapabilities(rest_pull=True)
+        # The cap is the route's old 365-day limit, which upstream moved onto each provider's
+        # capabilities when it raised the route's own to ten years. Garmin publishes no rate
+        # limit, and a throttled chunk is not re-queued, so a longer window mostly gets dropped.
+        return ProviderCapabilities(rest_pull=True, max_historical_days=365)

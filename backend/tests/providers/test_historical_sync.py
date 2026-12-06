@@ -196,6 +196,19 @@ class TestPullBasedHistoricalSync:
 
     @patch("app.services.providers.base_strategy.chain")
     @patch("app.services.providers.base_strategy.celery_app")
+    def test_garmin_connect_window_is_capped_at_a_year(self, mock_celery: MagicMock, mock_chain: MagicMock) -> None:
+        """FORK: the route accepts ten years; garmin_connect must not chunk more than one."""
+        from app.services.providers.garmin_connect.strategy import GarminConnectStrategy
+
+        mock_chain.return_value.apply_async.return_value = MagicMock(id="task-1")
+
+        result = GarminConnectStrategy().start_historical_sync(uuid4(), days=3650)
+
+        assert result.days == 365
+        assert mock_celery.signature.call_count == 13, "365 days at 30/chunk"
+
+    @patch("app.services.providers.base_strategy.chain")
+    @patch("app.services.providers.base_strategy.celery_app")
     def test_caps_days_at_max_historical_days(self, mock_celery: MagicMock, mock_chain: MagicMock) -> None:
         mock_chain.return_value.apply_async.return_value = MagicMock(id="task-123")
 

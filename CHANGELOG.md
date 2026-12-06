@@ -14,6 +14,8 @@ Three patches were rebased. `fix-hrv-source-unknown` and `fix-sleep-summary-utc-
 
 Two tooling faults surfaced and are fixed in `ow-patches/`. The method hash was `ast.dump` output, which differs between Python versions, so the drift check run with a newer system `python3` flagged every hashed symbol as changed and one audit was spent on a method upstream had not touched; the hash is now a canonical dump that agrees on 3.12 to 3.15 across every backend function. And `check_upstream.py` now reports a patch whose module-level `app.*` import no longer exists upstream as `BROKEN IMPORT`, the failure that has taken the backend down at two reconciles running.
 
+The adversarial review of the fork commits found eight issues. Fixed: `garmin_connect` had no `max_historical_days`, so with upstream's route limit raised from one year to ten a single request could queue 122 chunks against Garmin (capped at 365, the old bound); the new import check crashed on upstream syntax newer than the running Python and missed `install()` imports and `type` aliases; the new hash read `False` as an absent flag; and one test still passed the removed sample id. The `_bucket` helper in `fix-spo2-respiratory-missing` keeps its `id` key because upstream's own normalizer dicts still carry one. Three older faults the review surfaced are recorded in `TODO.md`: sync cancel never takes effect, `garmin_connect` workout samples pair by position, and its per-day loop swallows failed writes.
+
 ## 2026-11-01
 
 The 2026-10-31 reconcile and the no-attribution enforcement landed (#21, #22). Upstream's aggregates migrations ran on deploy, the history backfill restored `garmin_connect` daily totals through the fork's new history rule, and Ultrahuman days now key to the local date.

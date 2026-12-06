@@ -120,9 +120,10 @@ def _canonical(node: object) -> str:
             value = getattr(node, name, None)
             if value is None or value == []:
                 continue
-            # A zero flag reads as absent too (3.15 adds `is_lazy=0` to every import); a
-            # Constant's own value is the one place a 0 is code and has to stay.
-            if value == 0 and isinstance(value, int) and not isinstance(node, ast.Constant):
+            # A zero flag reads as absent too (3.15 adds `is_lazy=0` to every import). Only a
+            # real int: False is code wherever it appears (`case False:` holds it outside a
+            # Constant), and a Constant's own 0 is code as well.
+            if type(value) is int and value == 0 and not isinstance(node, ast.Constant):
                 continue
             parts.append(f"{name}={_canonical(value)}")
         return f"{type(node).__name__}({','.join(parts)})"
