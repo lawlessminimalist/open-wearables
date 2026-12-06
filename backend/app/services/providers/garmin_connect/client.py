@@ -23,7 +23,6 @@ VO2max, intraday stress and body composition return 404 and are not fetched.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -34,9 +33,9 @@ from uuid import UUID
 import httpx
 
 from app.database import DbSession
-from app.utils.structured_logging import log_structured
+from app.utils.structured_logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _PROVIDER = "garmin_connect"
 BASE_URL = "https://personal.connectapi.garmin.com"
@@ -192,9 +191,7 @@ class GarminConnectClient:
             except _Throttled:
                 if delay is None:
                     raise self._rate_limited(f"Garmin rate-limited {path}") from None
-                log_structured(
-                    logger, "warning", "Garmin rate-limited; backing off", provider=_PROVIDER, path=path, wait_s=delay
-                )
+                logger.warning("Garmin rate-limited; backing off", provider=_PROVIDER, path=path, wait_s=delay)
                 _sleep(delay)
         return None
 
@@ -214,9 +211,7 @@ class GarminConnectClient:
                     timeout=_TIMEOUT,
                 )
             except httpx.HTTPError as exc:
-                log_structured(
-                    logger, "warning", "Garmin request failed", provider=_PROVIDER, path=path, error=str(exc)
-                )
+                logger.warning("Garmin request failed", provider=_PROVIDER, path=path, error=str(exc))
                 return None
             if response.status_code == 401 and attempt == 1:
                 continue
@@ -229,9 +224,7 @@ class GarminConnectClient:
             if response.status_code in (204, 404) or not response.content:
                 return None
             if response.status_code >= 400:
-                log_structured(
-                    logger,
-                    "warning",
+                logger.warning(
                     "Garmin request failed",
                     provider=_PROVIDER,
                     path=path,

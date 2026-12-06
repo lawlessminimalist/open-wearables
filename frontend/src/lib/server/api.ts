@@ -166,7 +166,10 @@ async function apiWrite<T>(
 		path,
 		{
 			method,
-			headers: { ...headers, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+			headers: {
+				...headers,
+				...(body === undefined ? {} : { 'Content-Type': 'application/json' })
+			},
 			body: body === undefined ? undefined : JSON.stringify(body)
 		},
 		accessToken

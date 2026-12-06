@@ -1,6 +1,5 @@
 """Garmin Connect 24/7 data handler (sleep, HR, stress, steps, body comp, HRV)."""
 
-import logging
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from datetime import date, datetime, timedelta, timezone
@@ -30,9 +29,9 @@ from app.services.providers.garmin_connect.client import (
 from app.services.providers.sync_247_result import Sync247Result
 from app.services.providers.templates.base_247_data import Base247DataTemplate
 from app.services.timeseries_service import timeseries_service
-from app.utils.structured_logging import log_structured
+from app.utils.structured_logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _PROVIDER = "garmin_connect"
 
@@ -72,7 +71,6 @@ class GarminConnect247Data(Base247DataTemplate):
         self._client = client
         self.event_record_repo = EventRecordRepository(EventRecord)
         self.connection_repo = UserConnectionRepository()
-        self.logger = logging.getLogger(self.__class__.__name__)
 
     @property
     def client(self) -> GarminConnectClient:
@@ -204,9 +202,7 @@ class GarminConnect247Data(Base247DataTemplate):
             event_record_service.create_or_merge_sleep(db, user_id, record, detail, settings.sleep_end_gap_minutes)
             saved = 1
         except Exception as exc:
-            log_structured(
-                self.logger,
-                "error",
+            logger.error(
                 "Failed to save Garmin Connect sleep record",
                 action="garmin_connect_sleep_save_error",
                 error=str(exc),
@@ -258,7 +254,6 @@ class GarminConnect247Data(Base247DataTemplate):
             with suppress(Exception):
                 samples.append(
                     TimeSeriesSampleCreate(
-                        id=uuid4(),
                         user_id=user_id,
                         source=self.provider_name,
                         device_model=device_model,
@@ -297,7 +292,6 @@ class GarminConnect247Data(Base247DataTemplate):
             with suppress(Exception):
                 out.append(
                     TimeSeriesSampleCreate(
-                        id=uuid4(),
                         user_id=user_id,
                         source=self.provider_name,
                         device_model=device_model,
@@ -361,7 +355,6 @@ class GarminConnect247Data(Base247DataTemplate):
                 recorded_at = datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc)
                 samples.append(
                     TimeSeriesSampleCreate(
-                        id=uuid4(),
                         user_id=user_id,
                         source=self.provider_name,
                         device_model=self.client.get_last_used_device_model(),
@@ -371,9 +364,7 @@ class GarminConnect247Data(Base247DataTemplate):
                     )
                 )
             except Exception as exc:
-                log_structured(
-                    self.logger,
-                    "warning",
+                logger.warning(
                     "Failed to build HR sample",
                     action="garmin_connect_hr_sample_error",
                     error=str(exc),
@@ -385,7 +376,6 @@ class GarminConnect247Data(Base247DataTemplate):
                 midnight = datetime(cdate.year, cdate.month, cdate.day, tzinfo=timezone.utc)
                 samples.append(
                     TimeSeriesSampleCreate(
-                        id=uuid4(),
                         user_id=user_id,
                         source=self.provider_name,
                         device_model=self.client.get_last_used_device_model(),
@@ -395,9 +385,7 @@ class GarminConnect247Data(Base247DataTemplate):
                     )
                 )
             except Exception as exc:
-                log_structured(
-                    self.logger,
-                    "warning",
+                logger.warning(
                     "Failed to save resting HR",
                     action="garmin_connect_resting_hr_error",
                     error=str(exc),
@@ -452,7 +440,6 @@ class GarminConnect247Data(Base247DataTemplate):
             try:
                 samples.append(
                     TimeSeriesSampleCreate(
-                        id=uuid4(),
                         user_id=user_id,
                         source=self.provider_name,
                         device_model=self.client.get_last_used_device_model(),
@@ -472,9 +459,7 @@ class GarminConnect247Data(Base247DataTemplate):
                     )
                 )
             except Exception as exc:
-                log_structured(
-                    self.logger,
-                    "warning",
+                logger.warning(
                     "Failed to build daily stat sample",
                     action="garmin_connect_daily_stat_error",
                     field=field,
@@ -507,7 +492,6 @@ class GarminConnect247Data(Base247DataTemplate):
                 recorded_at = datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc)
                 samples.append(
                     TimeSeriesSampleCreate(
-                        id=uuid4(),
                         user_id=user_id,
                         source=self.provider_name,
                         device_model=self.client.get_last_used_device_model(),
@@ -517,9 +501,7 @@ class GarminConnect247Data(Base247DataTemplate):
                     )
                 )
             except Exception as exc:
-                log_structured(
-                    self.logger,
-                    "warning",
+                logger.warning(
                     "Failed to build stress sample",
                     action="garmin_connect_stress_sample_error",
                     error=str(exc),
@@ -571,7 +553,6 @@ class GarminConnect247Data(Base247DataTemplate):
                 recorded_at = datetime.strptime(cal_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
                 samples.append(
                     TimeSeriesSampleCreate(
-                        id=uuid4(),
                         user_id=user_id,
                         source=self.provider_name,
                         device_model=self.client.get_last_used_device_model(),
@@ -623,7 +604,6 @@ class GarminConnect247Data(Base247DataTemplate):
                 try:
                     samples.append(
                         TimeSeriesSampleCreate(
-                            id=uuid4(),
                             user_id=user_id,
                             source=self.provider_name,
                             device_model=self.client.get_last_used_device_model(),
@@ -633,9 +613,7 @@ class GarminConnect247Data(Base247DataTemplate):
                         )
                     )
                 except Exception as exc:
-                    log_structured(
-                        self.logger,
-                        "warning",
+                    logger.warning(
                         "Failed to build body comp sample",
                         action="garmin_connect_body_comp_error",
                         field=field,
@@ -685,7 +663,6 @@ class GarminConnect247Data(Base247DataTemplate):
             try:
                 samples.append(
                     TimeSeriesSampleCreate(
-                        id=uuid4(),
                         user_id=user_id,
                         source=self.provider_name,
                         device_model=self.client.get_last_used_device_model(),
@@ -695,9 +672,7 @@ class GarminConnect247Data(Base247DataTemplate):
                     )
                 )
             except Exception as exc:
-                log_structured(
-                    self.logger,
-                    "warning",
+                logger.warning(
                     "Failed to build HRV sample",
                     action="garmin_connect_hrv_error",
                     error=str(exc),
@@ -717,7 +692,6 @@ class GarminConnect247Data(Base247DataTemplate):
                     recorded_at = recorded_at.replace(tzinfo=timezone.utc)
                 samples.append(
                     TimeSeriesSampleCreate(
-                        id=uuid4(),
                         user_id=user_id,
                         source=self.provider_name,
                         device_model=self.client.get_last_used_device_model(),
@@ -802,11 +776,9 @@ class GarminConnect247Data(Base247DataTemplate):
                 except GarminConnectClientError as exc:
                     fatal_exc = exc
                     rate_limited = isinstance(exc, GarminConnectRateLimitError)
-                    log_structured(
-                        self.logger,
-                        "error",
-                        "Aborting Garmin Connect 24/7 sync: "
-                        + ("rate limited" if rate_limited else "authentication failed"),
+                    logger.error(
+                        "Aborting Garmin Connect 24/7 sync",
+                        reason="rate limited" if rate_limited else "authentication failed",
                         action="garmin_connect_sync_aborted_rate_limit"
                         if rate_limited
                         else "garmin_connect_sync_aborted_auth",
@@ -818,10 +790,8 @@ class GarminConnect247Data(Base247DataTemplate):
                     )
                     break
                 except Exception as exc:
-                    log_structured(
-                        self.logger,
-                        "error",
-                        f"Failed to sync {data_type} for {cdate}",
+                    logger.error(
+                        "Failed to sync a Garmin Connect day",
                         action="garmin_connect_sync_error",
                         data_type=data_type,
                         date=str(cdate),
@@ -841,9 +811,7 @@ class GarminConnect247Data(Base247DataTemplate):
             raise
         except Exception as exc:
             results.fail("body_composition", exc)
-            log_structured(
-                self.logger,
-                "error",
+            logger.error(
                 "Failed to sync body composition data",
                 action="garmin_connect_body_comp_sync_error",
                 error=str(exc),
@@ -857,9 +825,7 @@ class GarminConnect247Data(Base247DataTemplate):
             raise
         except Exception as exc:
             results.fail("vo2_max", exc)
-            log_structured(
-                self.logger,
-                "error",
+            logger.error(
                 "Failed to sync VO2max data",
                 action="garmin_connect_vo2max_sync_error",
                 error=str(exc),

@@ -27,7 +27,9 @@ from app.services.providers.garmin_connect.coverage import (
     ACTIVITY_SAMPLE_TIMESTAMP_KEYS,
 )
 from app.services.providers.templates.base_workouts import BaseWorkoutsTemplate
-from app.utils.structured_logging import log_structured
+from app.utils.structured_logging import get_logger
+
+logger = get_logger(__name__)
 
 # --- per-activity sample ingestion -------------------------------------------
 # Formerly the ow-patch fix-garmin-connect-activity-hr-samples, retired into source
@@ -112,9 +114,7 @@ class GarminConnectWorkouts(BaseWorkoutsTemplate):
         try:
             return self.client.get_activities_by_date(start_date.date(), end_date.date())
         except Exception as exc:
-            log_structured(
-                self.logger,
-                "error",
+            logger.error(
                 "Error fetching Garmin Connect activities",
                 action="garmin_connect_activities_fetch_error",
                 error=str(exc),
@@ -278,9 +278,7 @@ class GarminConnectWorkouts(BaseWorkoutsTemplate):
             try:
                 bundles.append(self._normalize_workout(raw, user_id))
             except Exception as exc:
-                log_structured(
-                    self.logger,
-                    "warning",
+                logger.warning(
                     "Failed to normalize Garmin Connect activity",
                     action="garmin_connect_normalize_error",
                     error=str(exc),
@@ -309,9 +307,7 @@ class GarminConnectWorkouts(BaseWorkoutsTemplate):
         try:
             details = self.client.get_activity_details(activity_id)
         except Exception as exc:
-            log_structured(
-                self.logger,
-                "warning",
+            logger.warning(
                 "Failed to fetch Garmin Connect activity details for HR samples",
                 action="garmin_connect_activity_details_error",
                 activity_id=str(activity_id),
@@ -367,7 +363,6 @@ class GarminConnectWorkouts(BaseWorkoutsTemplate):
                 try:
                     samples.append(
                         TimeSeriesSampleCreate(
-                            id=uuid4(),
                             user_id=user_id,
                             source=self.provider_name,
                             # DataSource identity is (user_id, device_model, source);
@@ -387,9 +382,7 @@ class GarminConnectWorkouts(BaseWorkoutsTemplate):
             try:
                 timeseries_service.bulk_create_samples(db, samples)
             except Exception as exc:
-                log_structured(
-                    self.logger,
-                    "warning",
+                logger.warning(
                     "Failed to bulk-insert Garmin Connect activity HR samples",
                     action="garmin_connect_activity_hr_save_error",
                     activity_id=str(activity_id),
@@ -447,9 +440,7 @@ class GarminConnectWorkouts(BaseWorkoutsTemplate):
                 count += 1
             except Exception as exc:
                 db.rollback()
-                log_structured(
-                    self.logger,
-                    "warning",
+                logger.warning(
                     "Failed to save Garmin Connect activity, skipping",
                     action="garmin_connect_save_error",
                     error=str(exc),
@@ -460,9 +451,7 @@ class GarminConnectWorkouts(BaseWorkoutsTemplate):
             try:
                 saved = self._save_activity_hr_samples(db, user_id, raw)
                 if saved:
-                    log_structured(
-                        self.logger,
-                        "info",
+                    logger.info(
                         "Saved per-activity HR samples",
                         action="garmin_connect_activity_hr_saved",
                         activity_id=str(raw.get("activityId")),
@@ -470,9 +459,7 @@ class GarminConnectWorkouts(BaseWorkoutsTemplate):
                         user_id=str(user_id),
                     )
             except Exception as exc:
-                log_structured(
-                    self.logger,
-                    "warning",
+                logger.warning(
                     "Per-activity HR fetch failed; workout summary already saved",
                     action="garmin_connect_activity_hr_unhandled",
                     activity_id=str(raw.get("activityId")) if isinstance(raw, dict) else None,

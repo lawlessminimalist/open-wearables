@@ -142,6 +142,7 @@ class TestGetUser:
             "last_name": "Doe",
             "email": "user@example.com",
             "external_user_id": None,
+            "timezone": None,  # FORK DIVERGENCE: fix-sleep-timezone adds User.timezone
             "last_synced_at": None,
             "last_synced_provider": None,
             "has_active_connection": False,
@@ -260,6 +261,7 @@ class TestCreateUser:
             "last_name": "Johnson",
             "email": "newuser@example.com",
             "external_user_id": "ext123",
+            "timezone": None,  # FORK DIVERGENCE: fix-sleep-timezone adds User.timezone
             "last_synced_at": None,
             "last_synced_provider": None,
             "has_active_connection": False,
@@ -293,6 +295,7 @@ class TestCreateUser:
             "last_name": None,
             "email": None,
             "external_user_id": None,
+            "timezone": None,  # FORK DIVERGENCE: fix-sleep-timezone adds User.timezone
             "last_synced_at": None,
             "last_synced_provider": None,
             "has_active_connection": False,

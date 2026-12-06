@@ -638,7 +638,7 @@ def sync_vendor_data(
                         metadata={"is_historical": is_historical},
                     )
                     logger.info(
-                        f"Sync from {provider_name} cancelled by request",
+                        "Sync cancelled by request",
                         provider=provider_name,
                         task="sync_vendor_data",
                         user_id=user_id,

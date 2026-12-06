@@ -14,8 +14,9 @@ Three coordinated changes:
   2. _save_daily_activity (wholesale-replace) — pass those types to the
      normalizer when present in the day's metric_data, fall back to the Sleep
      object's `spo2.value` (single nightly average) emitted at sleep midpoint
-     when no intraday samples are returned, and pass `source=` on the
-     DAILY_SCALAR_SERIES constructors.
+     when no intraday samples are returned, pass `source=` on the
+     DAILY_SCALAR_SERIES constructors, and key each daily row on the user's
+     local date (FORK DELTA 4 below).
   3. coverage.py — ACTIVITY_SAMPLE_SERIES gains "spo2" → oxygen_saturation and
      "respiratory_rate" → respiratory_rate so _build_activity_samples persists
      the new buckets and TIMESERIES advertises them on the coverage tab.
@@ -42,6 +43,10 @@ Also 2026-10-31 (adversarial review): upstream's `period=local_day(recorded_at)`
 keys every Ultrahuman day one date early east of UTC, because day_start is the
 real local midnight and the offset defaults to +00:00. FORK DELTA 4 derives the
 offset the way upstream's history backfill does (the date 13 hours on).
+
+Rebased 2026-12-06 onto upstream 4fda287f. #2155 dropped series_sample.id, so
+upstream's body lost its `id=uuid4()` argument; the copy's was discarded silently
+by the schema. normalize_activity_samples is unchanged upstream.
 
 Composes with fix-hrv-source-unknown, which owns _build_activity_samples
 (adds `source=` to the intraday rows built from these buckets).
@@ -140,7 +145,7 @@ def _save_daily_activity(
 ) -> WriteCounts:
     """Persist one day's activity series plus its single-value daily metrics.
 
-    Upstream's body (8adb8d0b) with three FORK DELTAs marked inline.
+    Upstream's body (4fda287f) with four FORK DELTAs marked inline.
     """
     # FORK DELTA 1: also pass any SpO2 / respiratory variants the API returns; the
     # normalizer collapses them into one canonical bucket each. Upstream's tuple
@@ -178,7 +183,6 @@ def _save_daily_activity(
         recorded_at = datetime.fromtimestamp(day_start, tz=timezone.utc)
         samples.append(
             TimeSeriesSampleCreate(
-                id=uuid4(),
                 user_id=user_id,
                 provider=self.provider_name,
                 # FORK DELTA 3: upstream omits source=. The DataSource identity is
