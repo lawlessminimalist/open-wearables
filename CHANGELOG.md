@@ -2,6 +2,18 @@
 
 Dated entries, newest first, describing what moved and why so the next session can read this before exploring. Upstream has no CHANGELOG.md, so this file is fork-owned and never conflicts. Entries stay short; the reasoning lives in the linked files.
 
+## 2026-12-06
+
+The reconcile onto upstream 4fda287f (8adb8d0b..4fda287f, 127 commits, past 0.11.0) is on `reconcile/upstream-2026-12-06`. Upstream moved every provider integration to domain exceptions with global handlers (#1972, #1974), replaced `log_structured` with `get_logger` (#1964), dropped `series_sample.id` (#2155), added source selection and a `SourceRanking` for summaries (#2020, #2022), and put the pairing link behind a connect token. A retirement check ran first: no active patch's `retire_when` is met, and upstream's Garmin docs say its Personal API is not supported yet, so the fork stays.
+
+Twelve files conflicted. The one decision among them: `base_oauth.py` now takes upstream's refresh-failure handling whole. Upstream's rewrite keeps a connection active on any failure other than a 400 or 401 from the token endpoint, which was the fork's reason for diverging, so the remaining difference was only the label on a dead refresh token. A rejected token now marks the connection revoked and emits upstream's `connection.revoked` webhook, where the fork marked it expired; a 403 no longer takes the connection out of the active set. The fork's three refresh tests were rewritten as a regression guard on that behaviour. `UserConnectionRepository.mark_expired` is now used only by `garmin_connect`.
+
+The Garmin key route needed more than a merge. It was public on the reasoning that upstream's OAuth authorize was; upstream closed that, so after the merge the key route would have been the one way left to attach a credential to a user by id alone. It now takes upstream's `ConnectAuthDep` and user-scope check, and the pairing page forwards the link's token.
+
+Three patches were rebased. `fix-hrv-source-unknown` and `fix-sleep-summary-utc-bucketing` each imported a name upstream removed and would have failed the app at import; the sleep patch also lacked upstream's new signature, the page-nights session read and the `sleep_stages` session key. `fix-spo2-respiratory-missing` lost one dead argument. `fix-activity-summary-utc-bucketing` was audited and is unchanged. The fork-owned `garmin_connect` provider, `sync_cancel_service` and `memory_guard` were ported to the new logger, and `garmin_connect` stopped passing the removed sample id. Migrations got an empty merge revision over upstream's new head.
+
+Two tooling faults surfaced and are fixed in `ow-patches/`. The method hash was `ast.dump` output, which differs between Python versions, so the drift check run with a newer system `python3` flagged every hashed symbol as changed and one audit was spent on a method upstream had not touched; the hash is now a canonical dump that agrees on 3.12 to 3.15 across every backend function. And `check_upstream.py` now reports a patch whose module-level `app.*` import no longer exists upstream as `BROKEN IMPORT`, the failure that has taken the backend down at two reconciles running.
+
 ## 2026-11-01
 
 The 2026-10-31 reconcile and the no-attribution enforcement landed (#21, #22). Upstream's aggregates migrations ran on deploy, the history backfill restored `garmin_connect` daily totals through the fork's new history rule, and Ultrahuman days now key to the local date.

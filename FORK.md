@@ -230,6 +230,14 @@ specific gaps to compensate for manually:
   the conflicts in the 2026-08 merge. A green row there means "not tracked", not
   "safe".
 
+Two gaps it used to have are closed (2026-12-06). It now reads each patch file's
+module-level `app.*` imports and reports `BROKEN IMPORT` when upstream no longer has
+the name, because a patch module is imported while the app imports and one renamed
+helper takes the backend down with the replaced method's hash unchanged. And the
+method hash no longer depends on the Python that computes it: `ast.dump` output
+differs between interpreters, which flagged every hashed symbol as changed when the
+system `python3` was newer than the backend's.
+
 ---
 
 ## 6. Fork-only additions worth knowing
@@ -261,8 +269,10 @@ Since 2026-11-01 `garmin_connect` uses Garmin's Personal API instead of scraping
 login. Each user's own key is stored Fernet-encrypted with `MASTER_KEY` on their
 `UserConnection` (`credentials.py`), exchanged for a 24-hour bearer per sync, and bound
 for that user's run through a context variable (`client.bound`), so one strategy serves
-every user. The key is linked from the pairing page through a public route, the same
-trust model as upstream's OAuth authorize. Garmin publishes no limits and sends no
+every user. The key is linked from the pairing page through a route authorized the way
+upstream's OAuth authorize is: an API key, a developer token, or the connect token the
+pairing link carries, scoped to that user (since the 2026-12-06 reconcile; before it both
+were public). Garmin publishes no limits and sends no
 Retry-After, so requests are paced to one per second per key, a 429 backs off
 exponentially (30, 60, 120, 240s), and only then records a per-user Redis cooldown
 (1h doubling to 24h) that makes the rest of the sync fail fast; a historical window

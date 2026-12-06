@@ -1259,9 +1259,29 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -1360,8 +1380,13 @@
           "System: OAuth"
         ],
         "summary": "Link Garmin Personal Api Key",
-        "description": "Link a user's Garmin account with their own Garmin Personal API key (fork).\n\nPublic, like `GET /oauth/{provider}/authorize`: the pairing link is the credential, and\nthis is what its Garmin key field posts. The key is exchanged with Garmin before\nanything is stored, so a wrong or revoked key is rejected, and it is kept encrypted\nwith MASTER_KEY (see garmin_connect/credentials.py).",
+        "description": "Link a user's Garmin account with their own Garmin Personal API key (fork).\n\nAuthenticated like `GET /oauth/{provider}/authorize`: an API key, a developer token, or\na token scoped to `user_id` (an SDK user token, or the connect token a pairing link\ncarries, sent as `X-Open-Wearables-Connect-Token`). This is what the pairing page's\nGarmin key field posts. The key is exchanged with Garmin before anything is stored, so\na wrong or revoked key is rejected, and it is kept encrypted with MASTER_KEY (see\ngarmin_connect/credentials.py).",
         "operationId": "link_garmin_personal_api_key_api_v1_users__user_id__connections_garmin_connect_api_key_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -1371,6 +1396,38 @@
               "type": "string",
               "format": "uuid",
               "title": "User Id"
+            }
+          },
+          {
+            "name": "X-Open-Wearables-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Open-Wearables-Api-Key"
+            }
+          },
+          {
+            "name": "X-Open-Wearables-Connect-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Open-Wearables-Connect-Token"
             }
           }
         ],
@@ -1398,9 +1455,29 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -6044,9 +6121,29 @@
           "422": {
             "description": "Validation Error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
