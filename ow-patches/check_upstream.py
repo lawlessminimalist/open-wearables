@@ -393,6 +393,68 @@ def explain(patch: Patch, baseline: str | None, recorded: dict) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _module_names(source: str) -> set[str] | None:
+    """Names a module binds at import time, or None when a star import makes that unknowable."""
+    names: set[str] = set()
+    stack = list(ast.parse(source).body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                if alias.name == "*":
+                    return None
+                names.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                names.update(n.id for n in ast.walk(target) if isinstance(n, ast.Name))
+        elif isinstance(node, (ast.If, ast.Try, ast.With)):
+            for part in ("body", "orelse", "finalbody"):
+                stack.extend(getattr(node, part, []))
+            for handler in getattr(node, "handlers", []):
+                stack.extend(handler.body)
+    return names
+
+
+def broken_imports(patch: Patch, ref: str) -> list[str]:
+    """`app.*` names the patch file imports at module level that do not exist at `ref`.
+
+    A patch module is imported while the app itself is importing, and apply_patches()
+    re-raises, so one renamed helper takes the whole backend down. The method hash cannot
+    see that: the replaced method is unchanged while the helper it imports is gone. This
+    happened on 2026-10-31 (DataPointSeries) and 2026-12-06 (log_structured,
+    source_priority_order). Imports inside functions or under TYPE_CHECKING are not read.
+    """
+    lp = (patch.raw.get("local_patch_file") or "").strip()
+    path = REPO_ROOT / lp
+    if not lp or not path.is_file():
+        return []
+    broken: list[str] = []
+    for node in ast.parse(path.read_text()).body:
+        if not (isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").startswith("app")):
+            continue
+        base = "backend/" + node.module.replace(".", "/")
+        package = source_at_ref(REPO_ROOT, ref, f"{base}/__init__.py")
+        source = package if package is not None else source_at_ref(REPO_ROOT, ref, f"{base}.py")
+        if source is None:
+            broken.append(f"{node.module} (module gone)")
+            continue
+        names = _module_names(source)
+        if names is None:
+            continue
+        for alias in node.names:
+            if alias.name in names:
+                continue
+            if package is not None and (
+                _exists_at(ref, f"{base}/{alias.name}.py") or _exists_at(ref, f"{base}/{alias.name}/__init__.py")
+            ):
+                continue
+            broken.append(f"{node.module}.{alias.name}")
+    return broken
+
+
 def _patches_enabled_from_apply() -> dict[str, bool]:
     """Read PATCHES_ENABLED from apply.py without importing the app."""
     tree = ast.parse(APPLY_PY.read_text())
@@ -536,12 +598,21 @@ def main() -> int:
 
     rows: list[tuple[str, str, str, str, str]] = []
     shadow_risks = 0
+    import_breaks = 0
     for patch in patches:
         if not patch.is_active():
             rows.append((patch.patch_id, patch.status, "-", "-", RECO_NOOP))
             continue
         result = evaluate_patch(patch, baseline, recorded)
         reco = recommendation(result)
+
+        if missing := broken_imports(patch, UPSTREAM_REF):
+            import_breaks += 1
+            print(f"BROKEN IMPORT — THE APP WILL NOT START ON {UPSTREAM_REF}: {patch.patch_id}")
+            for name in missing:
+                print(f"   not in {UPSTREAM_REF}: {name}")
+            print("   the patch module imports it at load time; rebase the patch before deploying a merge.")
+            print()
 
         if result["gone"]:
             print(f"BROKEN — TARGET GONE UPSTREAM: {patch.patch_id}")
@@ -615,6 +686,10 @@ def main() -> int:
     if shadow_risks:
         print()
         print(f"⚠  {shadow_risks} wholesale-replace patch(es) have a changed upstream method — audit before trusting them.")
+        return 1
+    if import_breaks:
+        print()
+        print(f"⚠  {import_breaks} patch(es) import a name upstream no longer has — the merged app would fail at import.")
         return 1
     return 0
 
