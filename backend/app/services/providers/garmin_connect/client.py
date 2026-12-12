@@ -50,6 +50,19 @@ class GarminConnectClientError(Exception):
     """A failure that will still be true for the next request in this sync (auth, missing key)."""
 
 
+class GarminConnectKeyRejectedError(GarminConnectClientError):
+    """Garmin itself refused the Personal API key: it is revoked, mistyped or past its life.
+
+    Only this ends a connection. A timeout, a 5xx or an empty answer from the token service
+    says nothing about the key, and is a plain GarminConnectClientError that the next sync retries.
+    """
+
+
+# What the token service answers for a key it will not accept. Anything else that is not a
+# 200 (a 504 from Garmin's gateway did this on a healthy key) is Garmin failing, not the key.
+_KEY_REJECTED_STATUSES = frozenset({400, 401, 403})
+
+
 class GarminConnectRateLimitError(GarminConnectClientError):
     """Garmin answered 429, or the user is still cooling down from one: stop, do not retry.
 
@@ -106,9 +119,13 @@ def exchange_api_key(api_key: str) -> tuple[str, datetime]:
         raise GarminConnectClientError(f"Could not reach Garmin to exchange the API key: {exc}") from exc
     if response.status_code == 429:
         raise GarminConnectRateLimitError("Garmin rate-limited the API key exchange")
+    if response.status_code in _KEY_REJECTED_STATUSES:
+        raise GarminConnectKeyRejectedError(
+            f"Garmin rejected the Personal API key (HTTP {response.status_code}); create a new key in Garmin Connect"
+        )
     if response.status_code != 200 or not response.text.strip():
         raise GarminConnectClientError(
-            f"Garmin rejected the Personal API key (HTTP {response.status_code}); create a new key in Garmin Connect"
+            f"Garmin's token service failed (HTTP {response.status_code}); the key is kept and the next sync retries"
         )
     bearer = response.text.strip()
     return bearer, _jwt_expiry(bearer)
@@ -164,7 +181,7 @@ class GarminConnectClient:
                 self._bearer, self._bearer_expires_at = exchange_api_key(self._api_key)
             except GarminConnectRateLimitError as exc:
                 raise _Throttled(str(exc)) from exc
-            except GarminConnectClientError:
+            except GarminConnectKeyRejectedError:
                 if self._on_key_rejected is not None:
                     self._on_key_rejected()
                 raise

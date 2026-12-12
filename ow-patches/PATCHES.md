@@ -418,6 +418,23 @@ kubectl -n open-wearables exec deploy/app -- ls /root_project/ow-patches/apply.p
 
 ---
 
+## fix-vital-cards-unnamed-source
+
+- patch_id:                  fix-vital-cards-unnamed-source
+- status:                    upstream_candidate
+- replacement_kind:          structural
+- upstream_url:              https://github.com/the-momentum/open-wearables
+- file:                      frontend/src/lib/components/body/VitalTrends.svelte, frontend/src/lib/components/body/VitalTrend.svelte
+- symbol:                    VitalTrends card label, VitalTrend device line
+- what_we_changed:           The body page draws one vital card per device. `toSeries` appends the device to a series label when a vital arrives from more than one, but the card takes the vital's fixed label and drops it, so the cards read as duplicates with different numbers. Each card that shares its vital with another now shows its device under the title.
+- why:                       2026-12-12: a user with a ring, a watch and a scale saw two or three identical-looking cards per vital. Present upstream at 4fda287f.
+- structural_note:           Edits to two upstream files, marked FORK DIVERGENCE. Conflicts if upstream touches the card label, which is the cue to check whether it names the source itself.
+- retire_when:               Upstream's VitalTrends names the device or provider on a card whose vital comes from more than one source, or merges the sources into one card.
+- upstream_equivalent_check: frontend/src/lib/components/body/VitalTrends.svelte::series.device
+- local_patch_file:          null (direct source edits, marked FORK)
+
+---
+
 ## garmin-connect-default-priority
 
 - patch_id:                  garmin-connect-default-priority

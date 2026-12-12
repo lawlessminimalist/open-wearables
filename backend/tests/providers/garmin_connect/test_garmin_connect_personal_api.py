@@ -139,6 +139,29 @@ class TestClientAuth:
             c.get_heart_rates(datetime.now(timezone.utc).date())
         assert rejected == [True]
 
+    @pytest.mark.parametrize("status", [500, 502, 503, 504])
+    def test_a_failing_token_service_is_not_a_rejected_key(self, garmin: _Garmin, status: int) -> None:
+        garmin.token_status = status
+        rejected: list[bool] = []
+        c = GarminConnectClient("healthy", on_key_rejected=lambda: rejected.append(True))
+        with pytest.raises(GarminConnectClientError) as raised:
+            c.get_heart_rates(datetime.now(timezone.utc).date())
+        assert not isinstance(raised.value, garmin_client.GarminConnectKeyRejectedError)
+        assert rejected == []
+
+    def test_an_unreachable_token_service_is_not_a_rejected_key(
+        self, garmin: _Garmin, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def _timeout(*args: Any, **kwargs: Any) -> httpx.Response:
+            raise httpx.ConnectTimeout("timed out")
+
+        monkeypatch.setattr(garmin_client.httpx, "post", _timeout)
+        rejected: list[bool] = []
+        c = GarminConnectClient("healthy", on_key_rejected=lambda: rejected.append(True))
+        with pytest.raises(GarminConnectClientError):
+            c.get_heart_rates(datetime.now(timezone.utc).date())
+        assert rejected == []
+
     def test_unbound_handler_refuses_to_run(self) -> None:
         with pytest.raises(GarminConnectClientError):
             garmin_client.current()
@@ -180,6 +203,25 @@ class TestCredentials:
             credentials.client_for(db, user.id).get_heart_rates(datetime.now(timezone.utc).date())
         db.refresh(connection)
         assert connection.status == ConnectionStatus.EXPIRED
+
+    def test_client_for_keeps_the_connection_when_garmin_times_out(
+        self, db: Session, garmin: _Garmin, master_key: None
+    ) -> None:
+        user = UserFactory()
+        connection = credentials.store_api_key(db, user.id, "plain-key")
+        connection.token_expires_at = datetime.now(timezone.utc)  # force a re-exchange
+        db.commit()
+
+        garmin.token_status = 504
+        with pytest.raises(GarminConnectClientError):
+            credentials.client_for(db, user.id).get_heart_rates(datetime.now(timezone.utc).date())
+        db.refresh(connection)
+        assert connection.status == ConnectionStatus.ACTIVE
+
+        garmin.token_status = 200
+        assert credentials.client_for(db, user.id).get_heart_rates(datetime.now(timezone.utc).date())
+        db.refresh(connection)
+        assert connection.token_expires_at > datetime.now(timezone.utc)
 
     def test_cooldown_doubles_and_blocks_new_clients_until_it_ends(self, db: Session, master_key: None) -> None:
         from app.integrations.redis_client import get_redis_client  # noqa: PLC0415
