@@ -26,7 +26,7 @@ BASE=$(tail -1 ow-patches/.upstream-baseline)
 git rev-list --count $BASE..upstream/main -- frontend/src/lib/api/types.ts frontend/package.json
 ```
 
-And the hash covers code, not behaviour: a renamed constant or a moved helper that a patch imports will not change the replaced method's hash but will break the patch at install time, which the installed guard test catches after the merge.
+And the hash covers code, not behaviour. A patch's module-level `app.*` imports are checked against upstream and a missing name is reported as `BROKEN IMPORT`, since it fails the whole app at import; treat that row as a rebase even when the method is unchanged. A helper reached through `self`, or imported inside a function, is still invisible to the checker and breaks per request, which only the tests catch after the merge.
 
 ## Phase 2: branch and merge
 
@@ -83,7 +83,7 @@ bun run check && bun run lint && bun run format:check && bun run build
 bun run test:unit --run --project server
 ```
 
-Since upstream 0.10.0 the frontend is SvelteKit on bun (`frontend/bun.lock`); the React/pnpm toolchain is gone. If the local bun is older than CI's, `npx --yes -p bun@1.4.0` provides the pinned one. Run the test suite in the foreground or with the `cd` inside the background command, and never pipe it through `tail`; a background run started from the wrong directory once failed to spawn pytest and the pipe reported success. Read the summary line.
+Since upstream 0.10.0 the frontend is SvelteKit on bun (`frontend/bun.lock`); the React/pnpm toolchain is gone. If the local bun is older than CI's, `npx --yes -p bun@1.4.0` provides the pinned one. Run the test suite in the foreground or with the `cd` inside the background command, and never pipe it through `tail`; a background run started from the wrong directory once failed to spawn pytest and the pipe reported success. Read the summary line. On this Mac the containers come from podman, where testcontainers' reaper never starts: run with `TESTCONTAINERS_RYUK_DISABLED=true` and the suite takes about five minutes. The dev tools need `uv sync --all-groups --all-extras` first. `tests/scripts/test_worker_start_script.py` fails locally inside the sandbox (it signals a process group); it is upstream's test of upstream's script, so leave it to CI.
 
 Regenerate the committed OpenAPI spec, which upstream's CI checks for freshness and which always differs on the fork because of the credential-provider endpoint: `cd backend && SECRET_KEY=x uv run python scripts/export_openapi.py`, then commit `docs/openapi.json`.
 

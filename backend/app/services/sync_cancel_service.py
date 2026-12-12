@@ -23,15 +23,15 @@ The trade-off is honest: cancellation takes effect at the next checkpoint, not
 instantly. A provider call already in flight still completes.
 """
 
-from logging import getLogger
 from typing import TYPE_CHECKING
 
 from app.integrations.redis_client import get_redis_client
+from app.utils.structured_logging import get_logger
 
 if TYPE_CHECKING:
     from app.schemas.sync_status import SyncStatusEvent
 
-logger = getLogger(__name__)
+logger = get_logger(__name__)
 
 # Comfortably longer than any single chunk, short enough that an abandoned flag
 # cannot cancel a run started days later that happens to reuse the id.
@@ -57,7 +57,7 @@ def is_cancel_requested(run_id: str) -> bool:
     try:
         return bool(get_redis_client().exists(_cancel_key(run_id)))
     except Exception as exc:  # noqa: BLE001 - see docstring
-        logger.warning("Could not read sync cancel flag for %s: %s", run_id, exc)
+        logger.warning("Could not read sync cancel flag", run_id=run_id, error=str(exc))
         return False
 
 

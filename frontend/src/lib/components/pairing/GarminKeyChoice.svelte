@@ -9,15 +9,20 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import PasswordField from '$lib/components/ui/PasswordField.svelte';
 
-	let { provider, returnUrl }: { provider: Provider; returnUrl: string | null } = $props();
+	let {
+		provider,
+		returnUrl,
+		token
+	}: { provider: Provider; returnUrl: string | null; token: string } = $props();
 
 	const submit = createSubmitFlag();
 	const KEY_PAGE = 'https://connect.garmin.com/app/settings/personalApiToken';
 </script>
 
+<!-- The token rides in the action URL, as in ProviderChoice, so a no-JS post keeps it. -->
 <form
 	method="POST"
-	action="?/garminKey"
+	action="?/garminKey&{new URLSearchParams({ t: token })}"
 	use:enhance={submit.enhance}
 	class="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4"
 >

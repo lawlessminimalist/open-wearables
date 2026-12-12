@@ -56,10 +56,14 @@ particular they preserve upstream's:
     replacing the old #1259 LATERAL over data_point_series,
   * #1257 provider grouping + per-session `sessions` breakdown attached via
     ``self._get_sleep_sessions``,
-  * #1845 paging by night: the required ``provider_order`` / ``device_type_order``
-    arguments, the ``source_rank`` row_number() window (partitioned by
+  * #1845 paging by night: the ``source_rank`` row_number() window (partitioned by
     ``local_sleep_date``, so it inherits the fork's bucketing) and the
-    ``source_rank == 1`` filter applied before the cursor/limit.
+    ``source_rank == 1`` filter applied before the cursor/limit; the window now
+    orders by the required ``ranking: SourceRanking`` argument's ``order_terms()``,
+  * sessions read only for the page's nights (``_get_sleep_sessions`` takes
+    ``first_night`` / ``last_night`` dates) and carry ``record_id``, which
+    ``get_sleep_summaries`` uses to attach ``self._sleep_stages(...)`` timelines
+    as each session's ``sleep_stages``.
 
 Rebased 2026-10-19 onto upstream d18304f8; the previous copy lacked #1845's two
 positional arguments, so SummariesService's 8-argument call raised TypeError.
@@ -68,6 +72,13 @@ Rebased 2026-10-31 onto upstream 8adb8d0b. #1930 renamed DataPointSeries to
 SeriesSample, so the old copy's `from app.models import DataPointSeries` raised
 ImportError and, because apply_patches() re-raises at app import, took the whole
 backend down. The physio LATERAL was also stale against the aggregates rewrite.
+
+Rebased 2026-12-06 onto upstream 4fda287f. Upstream replaced
+``source_priority_order`` and the two order dicts with ``SourceRanking``, so the
+old copy's module-level import raised ImportError and took the backend down at
+import, and its 8-argument signature no longer matched SummariesService's call.
+It also lacked the page-nights session read and the ``sleep_stages`` /
+``record_id`` session keys the service now reads.
 
 Both ``get_sleep_summaries`` AND ``_get_sleep_sessions`` are replaced with the
 identical `local_sleep_date` fallback, so the summary key (user-tz date) and the
@@ -79,7 +90,8 @@ timezone would key their summary a day apart from their sessions and get an empt
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import UUID as SQL_UUID
@@ -87,9 +99,14 @@ from sqlalchemy import Date, Integer, Interval, String, and_, asc, case, cast, d
 
 from app.database import DbSession
 from app.models import DataSource, EventRecord, SleepDetails
-from app.repositories.repositories import source_priority_order
-from app.schemas.enums import DeviceType, EventCategory, ProviderName
+from app.repositories.local_day import utc_midnight
+from app.schemas.enums import EventCategory
 from app.utils.pagination import decode_cursor
+
+if TYPE_CHECKING:
+    # Annotation only: a module-level import of a name upstream later renames fails the
+    # whole app at import, which is how this patch broke on 2026-10-31 and 2026-12-06.
+    from app.repositories.repositories import SourceRanking
 
 
 def _upstream_sleep_physiology_keys() -> dict:
@@ -121,8 +138,7 @@ def get_sleep_summaries(
     end_date: datetime,
     cursor: str | None,
     limit: int,
-    provider_order: dict[ProviderName, int],
-    device_type_order: dict[DeviceType, int],
+    ranking: SourceRanking,
 ) -> list[dict]:
     """Get daily sleep summaries: per date, the aggregate of its highest-priority source.
 
@@ -191,7 +207,7 @@ def get_sleep_summaries(
             .over(
                 partition_by=local_sleep_date,
                 order_by=(
-                    *source_priority_order(provider_order, device_type_order),
+                    *ranking.order_terms(),
                     func.min(cast(EventRecord.id, String)),
                 ),
             )
@@ -325,11 +341,17 @@ def get_sleep_summaries(
 
     # Attach per-session breakdown (individual sleep/nap records) for each summary,
     # keyed by the same (date, provider, source, device_model) grouping identity.
-    sessions_by_key, main_sleeps_by_key = self._get_sleep_sessions(db_session, user_id, start_date, end_date)
-    # Only this page's nights are read from the aggregate table, not every night in the range.
+    # Only the page's nights, not the one read to tell whether there is more.
+    nights = [row.sleep_date for row in results[:limit]]
+    sessions_by_key, main_sleeps_by_key = (
+        self._get_sleep_sessions(db_session, user_id, min(nights), max(nights)) if nights else ({}, {})
+    )
+    # Aggregates and stage timelines only for the page's main sleeps: one source per night, no naps.
     page_keys = {(s["sleep_date"], s["provider"], s["source"], s["device_model"]) for s in summaries}
-    physiology = self._sleep_physiology(
-        db_session, {key: sleeps for key, sleeps in main_sleeps_by_key.items() if key in page_keys}
+    page_sleeps = {key: sleeps for key, sleeps in main_sleeps_by_key.items() if key in page_keys}
+    physiology = self._sleep_physiology(db_session, page_sleeps)
+    stages = self._sleep_stages(
+        db_session, [record_id for sleeps in page_sleeps.values() for record_id, _ in sleeps]
     )
     for summary in summaries:
         key = (
@@ -338,7 +360,10 @@ def get_sleep_summaries(
             summary["source"],
             summary["device_model"],
         )
-        summary["sessions"] = sessions_by_key.get(key, [])
+        summary["sessions"] = [
+            {**session, "sleep_stages": stages.get(session["record_id"])}
+            for session in sessions_by_key.get(key, [])
+        ]
         summary.update(physiology.get(key, dict.fromkeys(_upstream_sleep_physiology_keys())))
 
     return summaries
@@ -348,16 +373,17 @@ def _get_sleep_sessions(
     self,
     db_session: DbSession,
     user_id: UUID,
-    start_date: datetime,
-    end_date: datetime,
+    first_night: date,
+    last_night: date,
 ) -> tuple[dict[tuple, list[dict]], dict[tuple, list[tuple[UUID, int]]]]:
     """Get individual sleep/nap sessions keyed by (sleep_date, provider, source, device_model),
     and per key the main sleeps' record ids with their durations.
 
-    Mirrors the date filter and grouping identity of ``get_sleep_summaries`` but returns one
-    entry per underlying EventRecord instead of collapsing them. Per-session duration prefers
-    net sleep time (SleepDetails.sleep_total_duration_minutes) and falls back to wall-clock
-    duration, matching the aggregate duration logic. Sessions are sorted by start time.
+    Covers the nights first_night to last_night, inclusive. Mirrors the grouping identity of
+    ``get_sleep_summaries`` but returns one entry per underlying EventRecord instead of collapsing
+    them. Per-session duration prefers net sleep time (SleepDetails.sleep_total_duration_minutes)
+    and falls back to wall-clock duration, matching the aggregate duration logic. Sessions are
+    sorted by start time.
     """
     # FORK DELTA: a NULL zone_offset reads as the user's IANA timezone, not UTC
     # (UTC only when user.timezone is also unset, i.e. upstream behaviour).
@@ -397,9 +423,8 @@ def _get_sleep_sessions(
         .filter(
             DataSource.user_id == user_id,
             EventRecord.category == EventCategory.SLEEP,
-            EventRecord.end_datetime >= start_date - timedelta(days=1),
-            local_sleep_date >= cast(start_date, Date),
-            local_sleep_date < cast(end_date, Date),
+            EventRecord.end_datetime >= utc_midnight(first_night) - timedelta(days=1),
+            local_sleep_date.between(first_night, last_night),
         )
         .order_by(local_sleep_date.asc(), EventRecord.start_datetime.asc())
         .all()
@@ -413,6 +438,7 @@ def _get_sleep_sessions(
             main_sleeps_by_key.setdefault(key, []).append((row.record_id, int(row.duration_seconds or 0)))
         sessions_by_key.setdefault(key, []).append(
             {
+                "record_id": row.record_id,
                 "start_time": row.start_time,
                 "end_time": row.end_time,
                 "zone_offset": row.zone_offset,

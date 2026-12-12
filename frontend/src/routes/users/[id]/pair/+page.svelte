@@ -20,7 +20,9 @@
 			<Alert>{form.message}</Alert>
 		{/if}
 
-		{#if data.providers.length === 0 && data.keyProviders.length === 0}
+		{#if !data.token}
+			<Alert>{data.invalidLink}</Alert>
+		{:else if data.providers.length === 0 && data.keyProviders.length === 0}
 			<div class="rounded-xl border border-border bg-surface">
 				<EmptyState
 					icon={Unplug}
@@ -30,11 +32,11 @@
 			</div>
 		{:else}
 			{#each data.providers as provider (provider.provider)}
-				<ProviderChoice {provider} returnUrl={data.returnUrl} />
+				<ProviderChoice {provider} returnUrl={data.returnUrl} token={data.token} />
 			{/each}
 			<!-- FORK: key-paired providers (garmin_connect); see lib/server/garminKey.ts. -->
 			{#each data.keyProviders as provider (provider.provider)}
-				<GarminKeyChoice {provider} returnUrl={data.returnUrl} />
+				<GarminKeyChoice {provider} returnUrl={data.returnUrl} token={data.token} />
 			{/each}
 		{/if}
 	</div>

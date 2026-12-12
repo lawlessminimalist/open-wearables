@@ -29,14 +29,13 @@ describe('garminKey', () => {
 		expect(await fetchKeyProviders()).toEqual([]);
 	});
 
-	it('posts the key to the public link route for that user', async () => {
+	it('posts the key to the link route for that user with the pairing token', async () => {
 		apiPublicPost.mockResolvedValue({});
-		await linkGarminKey('user-1', 'key-123');
+		await linkGarminKey('user-1', 'key-123', 'pair-token');
 		expect(apiPublicPost).toHaveBeenCalledWith(
 			'/api/v1/users/user-1/connections/garmin_connect/api-key',
-			{
-				api_key: 'key-123'
-			}
+			{ api_key: 'key-123' },
+			{ 'X-Open-Wearables-Connect-Token': 'pair-token' }
 		);
 	});
 });

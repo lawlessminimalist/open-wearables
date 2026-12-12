@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -38,7 +39,10 @@ from app.schemas.enums import (
     get_series_type_from_id,
     get_series_type_id,
 )
+from app.schemas.utils import ArchivalSettingUpdate
 from app.services.aggregate_backfill_service import aggregate_backfill_service
+from app.services.archival_service import archival_service
+from app.utils.exceptions import InvalidInputError
 from tests.factories import (
     DataPointSeriesFactory,
     DataSourceFactory,
@@ -58,9 +62,16 @@ def _archival_settings(db: Session) -> None:
 
 
 @pytest.fixture
-def roll_up_history(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The history's rollup, off until a release turns it on."""
-    monkeypatch.setattr("app.services.aggregate_backfill_service.ROLL_UP_HISTORY", True)
+def roll_up_history(db: Session) -> None:
+    """The history's rollup, off until the admin turns it on."""
+    _switch_history_rollup(db, True)
+
+
+def _switch_history_rollup(db: Session, on: bool) -> None:
+    setting = db.get(ArchivalSetting, 1)
+    assert setting is not None
+    setting.history_rollup_enabled = on
+    db.flush()
 
 
 def _legacy_workout(db: Session, provider: ProviderName, **columns: object) -> WorkoutDetails:
@@ -80,16 +91,14 @@ def _session_rows(db: Session, detail: WorkoutDetails) -> dict[int, EventRecordA
 
 
 class TestBackfillSteps:
-    def test_the_history_is_rolled_up_only_once_a_release_turns_it_on(
-        self, db: Session, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_the_history_is_rolled_up_only_once_the_admin_turns_it_on(self, db: Session) -> None:
         DataPointSeriesFactory(mapping=DataSourceFactory(), recorded_at=AT)
         ours = db.query(SeriesAggregate).filter(SeriesAggregate.computed_by == ComputedBy.OPEN_WEARABLES)
 
         assert aggregate_backfill_service.run(db, budget_seconds=60)
         assert ours.count() == 0
 
-        monkeypatch.setattr("app.services.aggregate_backfill_service.ROLL_UP_HISTORY", True)
+        _switch_history_rollup(db, True)
         assert not aggregate_backfill_service.is_done(db)
         assert aggregate_backfill_service.run(db, budget_seconds=60)
         assert ours.count() == 1
@@ -152,7 +161,10 @@ class TestBackfillSteps:
 
         aggregate_backfill_service.run(db, budget_seconds=60)
 
-        assert {s.id: s.window_seconds for s in db.query(SeriesSample)} == {epoch.id: 900, other.id: None}
+        assert {s.recorded_at: s.window_seconds for s in db.query(SeriesSample)} == {
+            epoch.recorded_at: 900,
+            other.recorded_at: None,
+        }
 
     def test_big_sources_go_a_batch_at_a_time(self, db: Session) -> None:
         """No statement covers a whole source: Suunto speeds and Garmin epochs go a batch at a time."""
@@ -274,6 +286,81 @@ class TestBackfillSteps:
         assert retention.delete_archive_before(db, later.date(), 50) == 0
 
 
+class TestHistoryRollupSwitch:
+    def test_the_status_follows_the_pass_from_off_to_done(self, db: Session) -> None:
+        sources = sorted((DataSourceFactory() for _ in range(3)), key=lambda source: source.id)
+        assert aggregate_backfill_service.history_rollup_status(db).state == "off"
+
+        _switch_history_rollup(db, True)
+        get_redis_client().set("aggregate_backfill:cursor:rollup_recent", str(sources[1].id))
+        running = aggregate_backfill_service.history_rollup_status(db)
+        assert (running.state, running.step, running.sources_done) == ("running", "rollup_recent", 2)
+        assert running.sources_total == db.query(DataSource).count()
+
+        assert aggregate_backfill_service.run(db, budget_seconds=60)
+        assert aggregate_backfill_service.history_rollup_status(db).state == "done"
+
+    def test_turned_off_again_the_backfill_counts_as_done_and_the_pass_waits(self, db: Session) -> None:
+        _switch_history_rollup(db, True)
+        assert not aggregate_backfill_service.is_done(db)
+
+        _switch_history_rollup(db, False)
+
+        assert aggregate_backfill_service.run(db, budget_seconds=60)
+        assert aggregate_backfill_service.history_rollup_status(db).state == "off"
+
+    def test_switching_it_on_queues_the_backfill(self, mocker: MockerFixture, db: Session) -> None:
+        delay = mocker.patch(
+            "app.integrations.celery.tasks.aggregate_backfill_task.run_aggregate_backfill.delay", autospec=True
+        )
+        settings = archival_service.update_settings(
+            db, ArchivalSettingUpdate(rollup_enabled=True, history_rollup_enabled=True)
+        )
+
+        delay.assert_called_once()
+        assert settings.history_rollup.state == "running"
+
+    def test_switching_it_on_once_done_queues_nothing(self, mocker: MockerFixture, db: Session) -> None:
+        delay = mocker.patch(
+            "app.integrations.celery.tasks.aggregate_backfill_task.run_aggregate_backfill.delay", autospec=True
+        )
+        _switch_history_rollup(db, True)
+        assert aggregate_backfill_service.run(db, budget_seconds=60)
+
+        archival_service.update_settings(db, ArchivalSettingUpdate(rollup_enabled=True, history_rollup_enabled=True))
+
+        delay.assert_not_called()
+
+    def test_it_needs_the_current_rollup(self, db: Session) -> None:
+        with pytest.raises(InvalidInputError) as refused:
+            archival_service.update_settings(
+                db, ArchivalSettingUpdate(rollup_enabled=False, history_rollup_enabled=True)
+            )
+        assert refused.value.status_code == 400
+
+    def test_it_needs_the_saved_current_rollup_too(self, db: Session) -> None:
+        archival_service.update_settings(db, ArchivalSettingUpdate(rollup_enabled=False))
+
+        with pytest.raises(InvalidInputError):
+            archival_service.update_settings(db, ArchivalSettingUpdate(history_rollup_enabled=True))
+
+    def test_a_field_left_out_keeps_its_saved_value(self, mocker: MockerFixture, db: Session) -> None:
+        mocker.patch(
+            "app.integrations.celery.tasks.aggregate_backfill_task.run_aggregate_backfill.delay", autospec=True
+        )
+        archival_service.update_settings(
+            db, ArchivalSettingUpdate(rollup_enabled=True, history_rollup_enabled=True, delete_after_days=90)
+        )
+
+        settings = archival_service.update_settings(db, ArchivalSettingUpdate(delete_after_days=None)).settings
+
+        assert (settings.rollup_enabled, settings.history_rollup_enabled, settings.delete_after_days) == (
+            True,
+            True,
+            None,
+        )
+
+
 class TestBackfillTask:
     def test_a_run_waits_out_one_already_in_progress(self, db: Session) -> None:
         get_redis_client().set("aggregate_backfill:lock", "1")
@@ -283,10 +370,12 @@ class TestBackfillTask:
     def test_a_run_waits_for_the_data_source_merge(self, db: Session) -> None:
         """The merge moves samples between sources, behind a cursor that may have passed them."""
         _legacy_workout(db, ProviderName.GARMIN, heart_rate_avg=Decimal("140"))
-        session = MagicMock()
+        session = MagicMock(spec=Session)
         session.__enter__.return_value = db
 
-        with patch("app.integrations.celery.tasks.aggregate_backfill_task.SessionLocal", return_value=session):
+        with patch(
+            "app.integrations.celery.tasks.aggregate_backfill_task.SessionLocal", autospec=True, return_value=session
+        ):
             assert run_aggregate_backfill() == {"skipped": "waiting_for_data_source_merge"}
 
             DataMigrationRepository().mark_completed(db, "merge_duplicate_data_sources")
@@ -633,12 +722,12 @@ class TestHistoryValuesMovedToTheBackup:
         at = datetime(2025, 6, 2, tzinfo=timezone.utc)
         _sample(db, source, SeriesType.heart_rate_variability_rmssd, at, "61", external_id="night-1")
         (sample,) = db.query(SeriesSample)
-        before = (sample.id, sample.external_id, sample.recorded_at, sample.zone_offset, sample.created_at)
+        before = (sample.external_id, sample.recorded_at, sample.zone_offset, sample.created_at)
 
         aggregate_backfill_service.run(db, budget_seconds=60)
 
         (moved,) = db.query(SeriesSampleBackup)
-        assert (moved.id, moved.external_id, moved.recorded_at, moved.zone_offset, moved.created_at) == before
+        assert (moved.external_id, moved.recorded_at, moved.zone_offset, moved.created_at) == before
         assert (moved.data_source_id, moved.value) == (source.id, Decimal("61"))
 
     def test_a_day_value_leaves_the_samples_and_our_day(self, db: Session) -> None:

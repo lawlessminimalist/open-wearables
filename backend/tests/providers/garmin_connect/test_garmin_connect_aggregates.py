@@ -13,7 +13,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.models import SeriesAggregate, SeriesSample, SeriesTypeDefinition
+from app.models import ArchivalSetting, SeriesAggregate, SeriesSample, SeriesTypeDefinition
 from app.repositories.series_aggregate_repository import LOCAL_DAY
 from app.schemas.enums import ComputedBy, ProviderName, SeriesType, get_series_type_from_id, get_series_type_id
 from app.services.aggregate_backfill_service import aggregate_backfill_service
@@ -79,6 +79,10 @@ def test_history_rule_copies_old_daily_totals_but_not_intraday_samples(db: Sessi
         value=Decimal("120"),
         is_daily_total=False,
     )
+
+    # The backfill reads the settings row every deployment has from its migrations.
+    db.add(db.get(ArchivalSetting, 1) or ArchivalSetting(id=1))
+    db.flush()
 
     aggregate_backfill_service.run(db, budget_seconds=60)
 

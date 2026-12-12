@@ -178,6 +178,9 @@ CLAUDE.local.md
 # Exception: generated OpenAPI spec that feeds the docs API Reference
 !docs/openapi.json
 
+# Exception: Glama listing maintainers for the MCP server
+!glama.json
+
 # Exception: AI tool configs that should be tracked
 !.gemini/settings.json
 # Fork: project skills are shared knowledge and must be versioned. Local Claude

@@ -2,17 +2,18 @@ import { humanise } from '$lib/utils/text';
 import type { SleepSession, StageInterval, StageName } from './types';
 
 /**
- * Awake at the top down to deep, the way a hypnogram is read, and the shade
- * deepens with it. `sleeping` and `in_bed` are the coarse stages sent *instead*
- * of a breakdown, so they sit below the real ones and never appear beside them.
+ * Awake at the top down to deep, the way a hypnogram is read: awake in grey,
+ * then the blue deepens with sleep. `sleeping` and `in_bed` are the coarse stages
+ * sent *instead* of a breakdown, so they sit below the real ones and never appear
+ * beside them.
  */
 const ORDER: { stage: StageName; shade: string }[] = [
-	{ stage: 'awake', shade: 'bg-primary/20' },
+	{ stage: 'awake', shade: 'bg-surface-strong' },
 	{ stage: 'rem', shade: 'bg-primary/45' },
 	{ stage: 'light', shade: 'bg-primary/65' },
 	{ stage: 'deep', shade: 'bg-primary' },
 	{ stage: 'sleeping', shade: 'bg-primary/65' },
-	{ stage: 'in_bed', shade: 'bg-primary/20' },
+	{ stage: 'in_bed', shade: 'bg-surface-strong' },
 	{ stage: 'unknown', shade: 'bg-border' }
 ];
 
@@ -34,15 +35,27 @@ export function stageLanes(
 	intervals: StageInterval[],
 	describe: (span: StageInterval, seconds: number) => string
 ): StageLane[] {
+	// A night stored twice holds each interval twice; one copy is enough to draw. Compared as
+	// instants, as the chart keys them, so a copy written with another offset matches too
+	const instant = (iso: string) => new Date(iso).getTime();
+	const uniqueIntervals = [
+		...new Map(
+			intervals.map((interval) => [
+				`${interval.stage}|${instant(interval.start_time)}|${instant(interval.end_time)}`,
+				interval
+			])
+		).values()
+	];
+
 	return ORDER.map(({ stage, shade }) => ({
 		key: stage,
 		label: stageLabel(stage),
 		shade,
-		spans: intervals
+		spans: uniqueIntervals
 			.filter((interval) => interval.stage === stage)
 			.map((interval) => {
-				const start = new Date(interval.start_time).getTime();
-				const end = new Date(interval.end_time).getTime();
+				const start = instant(interval.start_time);
+				const end = instant(interval.end_time);
 				return { start, end, title: describe(interval, Math.round((end - start) / 1000)) };
 			})
 	})).filter((lane) => lane.spans.length > 0);

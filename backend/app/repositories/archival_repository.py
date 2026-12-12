@@ -31,10 +31,17 @@ class ArchivalSettingRepository:
         """Return the current archival settings (singleton row with id=1)."""
         return db.query(ArchivalSetting).filter(ArchivalSetting.id == 1).one()
 
-    def update(self, db: DbSession, rollup_enabled: bool, delete_after_days: int | None) -> ArchivalSetting:
+    def deleted_before(self, db: DbSession) -> date | None:
+        """The day retention has deleted samples before, or None."""
+        return db.query(ArchivalSetting.deleted_before).filter(ArchivalSetting.id == 1).scalar()
+
+    def update(
+        self, db: DbSession, rollup_enabled: bool, history_rollup_enabled: bool, delete_after_days: int | None
+    ) -> ArchivalSetting:
         """Update the data lifecycle settings."""
         setting = self.get(db)
         setting.rollup_enabled = rollup_enabled
+        setting.history_rollup_enabled = history_rollup_enabled
         setting.delete_after_days = delete_after_days
         db.commit()
         db.refresh(setting)
@@ -195,7 +202,7 @@ class DataPointSeriesArchiveRepository:
         """Delete up to ``limit`` rows of the legacy archive for UTC days before ``cutoff_date``; the backfill has
         copied them into the aggregate tables by the time retention runs, except a source it skipped."""
         params = {"cutoff": cutoff_date, "limit": limit, "skipped": SKIPPED_SOURCE}
-        return db.execute(_DELETE_ARCHIVE_BEFORE, params).rowcount  # ty: ignore[unresolved-attribute]
+        return db.execute(_DELETE_ARCHIVE_BEFORE, params).rowcount  # ty: ignore[missing-attribute]
 
     def delete_days(self, db: DbSession, source_id: UUID, days: list[date]) -> int:
         """Delete the source's samples of these consecutive local days, whole; returns the rows deleted."""

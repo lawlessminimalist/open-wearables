@@ -33,9 +33,10 @@ why the error names the reading rather than blaming the caller.
 """
 
 import os
-from logging import getLogger
 
-logger = getLogger(__name__)
+from app.utils.structured_logging import get_logger
+
+logger = get_logger(__name__)
 
 _PROC_STATUS = "/proc/self/status"
 
@@ -123,4 +124,4 @@ def log_rss(checkpoint: str) -> None:
     """Debug-level RSS breadcrumb; safe to call anywhere."""
     rss = current_rss_bytes()
     if rss is not None and os.getenv("LOG_LEVEL", "").upper() == "DEBUG":
-        logger.debug("rss_checkpoint checkpoint=%s rss_mib=%d", checkpoint, rss // (1024 * 1024))
+        logger.debug("rss_checkpoint", checkpoint=checkpoint, rss_mib=rss // (1024 * 1024))

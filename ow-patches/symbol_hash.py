@@ -13,9 +13,17 @@ patch was last rebased, the test fails and names the symbol.
 
 What is hashed
 --------------
-The `ast.dump` of the function node with its docstring removed, so comments,
+A canonical dump of the function node with its docstring removed, so comments,
 formatting and docstring edits do not count as drift. Any change to the code
 itself (a new kwarg, a new column, a reordered SELECT) changes the hash.
+
+The dump is our own (`_canonical`), not `ast.dump`: that one's text depends on the
+interpreter (3.13 stopped printing empty fields, later versions add fields), so a
+hash recorded under the backend's Python read as CHANGED under a newer system
+python3. On 2026-12-06 that flagged every hashed symbol and cost a full audit of a
+method upstream had not touched. `_canonical` prints only fields that hold
+something, which a field added by a later Python does not for code that parses on
+the older one, so the same source hashes the same on every interpreter.
 
 Two flavours:
   body_hash      - the whole function (decorators excluded)
@@ -104,14 +112,32 @@ def _strip_docstring(node: ast.FunctionDef | ast.AsyncFunctionDef) -> ast.AST:
     return clone
 
 
+def _canonical(node: object) -> str:
+    """An interpreter-independent rendering of an AST: node names and non-empty fields only."""
+    if isinstance(node, ast.AST):
+        parts = []
+        for name in node._fields:
+            value = getattr(node, name, None)
+            if value is None or value == []:
+                continue
+            # A zero flag reads as absent too (3.15 adds `is_lazy=0` to every import). Only a
+            # real int: False is code wherever it appears (`case False:` holds it outside a
+            # Constant), and a Constant's own 0 is code as well.
+            if type(value) is int and value == 0 and not isinstance(node, ast.Constant):
+                continue
+            parts.append(f"{name}={_canonical(value)}")
+        return f"{type(node).__name__}({','.join(parts)})"
+    if isinstance(node, list):
+        return "[" + ",".join(_canonical(item) for item in node) + "]"
+    return repr(node)
+
+
 def body_hash(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
-    dumped = ast.dump(_strip_docstring(node), annotate_fields=True, include_attributes=False)
-    return hashlib.sha256(dumped.encode()).hexdigest()[:16]
+    return hashlib.sha256(_canonical(_strip_docstring(node)).encode()).hexdigest()[:16]
 
 
 def signature_hash(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
-    dumped = ast.dump(node.args, annotate_fields=True, include_attributes=False)
-    return hashlib.sha256(dumped.encode()).hexdigest()[:16]
+    return hashlib.sha256(_canonical(node.args).encode()).hexdigest()[:16]
 
 
 def source_at_ref(repo_root: Path, ref: str, path: str) -> str | None:

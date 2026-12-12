@@ -28,17 +28,25 @@ Composition note: this replacement OWNS _build_activity_samples and composes wit
 fix-spo2-respiratory-missing, which produces the "spo2" / "respiratory_rate"
 buckets. Those keys resolve via ACTIVITY_SAMPLE_SERIES (extended by that patch's
 coverage change), so no inline type map is needed here.
+
+Rebased 2026-12-06 onto upstream 4fda287f. #2155 dropped series_sample.id, so the
+create schema has no `id` field, and #1964 removed `log_structured` in favour of
+`get_logger`; importing the old name failed the whole app at import. The body is
+upstream's current one plus the single `source=` argument.
 """
 
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from app.schemas.enums import daily_total_flag
 from app.schemas.model_crud.activities.data_point_series import TimeSeriesSampleCreate
 from app.services.providers.ultrahuman.coverage import ACTIVITY_SAMPLE_SERIES
-from app.utils.structured_logging import log_structured
+from app.utils.structured_logging import get_logger
+
+# Upstream's module name, so the line reads as it would unpatched.
+logger = get_logger("app.services.providers.ultrahuman.data_247")
 
 
 def _build_activity_samples(
@@ -66,14 +74,12 @@ def _build_activity_samples(
                 recorded_at = datetime.fromisoformat(recorded_at_str.replace("Z", "+00:00"))
                 samples.append(
                     TimeSeriesSampleCreate(
-                        id=uuid4(),
                         user_id=user_id,
                         provider=self.provider_name,
                         # The fix — pass `source=` alongside upstream's `provider=`.
-                        # The TimeSeriesSample response is built off
-                        # DataSource.source (see TimeSeriesService.get_timeseries),
-                        # so this is the field consumers actually see; upstream
-                        # leaves it NULL, which surfaces as "unknown".
+                        # The response's source is DataSource.source, and source is
+                        # part of the data_source identity, so a row built without
+                        # it would also mint a second Ultrahuman data_source.
                         source=self.provider_name,
                         recorded_at=recorded_at,
                         value=Decimal(str(sample.get("value"))),
@@ -82,9 +88,7 @@ def _build_activity_samples(
                     )
                 )
             except Exception as e:
-                log_structured(
-                    self.logger,
-                    "warning",
+                logger.warning(
                     "Failed to build activity sample",
                     provider="ultrahuman",
                     task="build_activity_samples",

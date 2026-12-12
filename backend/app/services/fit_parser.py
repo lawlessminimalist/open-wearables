@@ -1,21 +1,21 @@
 """Generic ANT+ FIT file parser — provider-agnostic (Garmin, Polar, Suunto, etc.)."""
 
 import io
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import fitdecode
 
 from app.schemas.enums.series_types import SeriesType
 from app.schemas.model_crud.activities.data_point_series import TimeSeriesSampleCreate
 from app.schemas.model_crud.activities.zones import HRZone, HRZones, PowerZone, PowerZones
+from app.utils.structured_logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # ---------------------------------------------------------------------------
 # Field map — ANT+ FIT Protocol standard field names → SeriesType
@@ -101,7 +101,6 @@ def parse_fit_file(
                     if (value := _extract(frame, mapping)) is not None:
                         result.samples.append(
                             TimeSeriesSampleCreate(
-                                id=uuid4(),
                                 user_id=user_id,
                                 data_source_id=data_source_id,
                                 source=source,
@@ -131,10 +130,10 @@ def parse_fit_file(
 
     result.developer_fields_found = sorted(dev_fields_seen)
     logger.debug(
-        "FIT parsed: %d samples, %d segments, dev_fields=%s",
-        len(result.samples),
-        len(result.segments),
-        result.developer_fields_found or "none",
+        "FIT parsed",
+        sample_count=len(result.samples),
+        segment_count=len(result.segments),
+        developer_fields=result.developer_fields_found,
     )
     return result
 
