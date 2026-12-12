@@ -18,6 +18,10 @@
 			// One point draws no line, and a flat dot says less than the figure above.
 			.filter((series) => series.points.length > 1)
 	);
+
+	// FORK DIVERGENCE: the card takes the vital's own label, which drops the device that
+	// toSeries appends, so two sources of one vital read as an unexplained duplicate.
+	const shared = (type: string) => trends.filter((other) => other.type === type).length > 1;
 </script>
 
 {#if !fetched.settled}
@@ -38,6 +42,7 @@
 			<VitalTrend
 				{series}
 				label={vital?.label ?? series.label}
+				device={shared(series.type) ? series.device : null}
 				icon={vital?.icon}
 				digits={vital?.digits ?? 1}
 				{from}

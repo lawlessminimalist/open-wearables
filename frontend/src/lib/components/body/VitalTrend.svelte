@@ -10,6 +10,7 @@
 	let {
 		series,
 		label,
+		device = null,
 		icon,
 		digits,
 		from,
@@ -17,6 +18,8 @@
 	}: {
 		series: Series;
 		label: string;
+		/** Set only when another card shows the same vital from a different device. */
+		device?: string | null;
 		icon?: Component;
 		digits: number;
 		from: number;
@@ -33,7 +36,12 @@
 
 <div class="flex flex-col gap-2 rounded-xl border border-border bg-card p-4">
 	<div class="flex items-baseline justify-between gap-3">
-		<Caption {icon}>{label}</Caption>
+		<div class="flex min-w-0 flex-col gap-0.5">
+			<Caption {icon}>{label}</Caption>
+			{#if device}
+				<span class="truncate {MICRO}">{device}</span>
+			{/if}
+		</div>
 		<span class="text-lg font-medium tabular-nums" style="color: {colour}">
 			{show(latest.value)}<span class="text-xs font-normal text-muted-foreground">
 				{unitLabel(series.unit)}
